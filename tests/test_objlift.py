@@ -820,6 +820,22 @@ B_FILE = unit_file('B', 'void sub_00403000(void);\n'
                    'void sub_00403000(void) { sfcop_guest_entered(sfcop_objlift_index_00403000); }\n\n')
 
 
+def test_a_claimed_body_keeps_the_exe_lift_s_mark():
+    hook = objlift.entry_hook({0x0047b8f7: 0, 0x00402000: 1}, {0x0047b8f7, 0x00403000})
+    assert hook(0x0047b8f7) == ('sfcop_guest_entered(sfcop_objlift_index_0047B8F7); '
+                                'sfcop_mark(0x0047B8F7u);')
+    assert hook(0x00402000) == 'sfcop_guest_entered(sfcop_objlift_index_00402000);'
+    assert hook(0x00403000) == 'sfcop_mark(0x00403000u);'
+    assert hook(0x00404000) == ''
+
+
+def test_the_build_passes_the_exe_lift_s_marks_to_the_object_lift():
+    with open(os.path.join(REPO, 'cmake', 'lifter', 'objlift.cmake')) as f:
+        assert '--marks "${SFCOP_LIFT_MARKS}"' in f.read()
+    with open(os.path.join(REPO, 'tools', 'objlift', 'objlift.sh')) as f:
+        assert f.read().count('--marks "$marks"') == 2      # with and without the container
+
+
 def test_the_code_file_name_is_the_units_path_as_a_c_identifier():
     assert objlift.code_file_name('Common/DynamicAllocator.cpp') == \
         'objlift_code_Common_DynamicAllocator.c'

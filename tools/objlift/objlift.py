@@ -377,6 +377,20 @@ def entries_by_section(result, claims):
     return {s: sorted(v) for s, v in out.items()}
 
 
+def entry_hook(claimed, marks, load=''):
+    """hook(va): the C a lifted body runs on entry. A marked function calls the host's
+    sfcop_mark(va), as its body in the exe lift does (cmake/lifter/run_lift.py): the claimed body
+    replaces that one, and an input script waits for the mark."""
+    def hook(va):
+        h = load
+        if va in claimed:
+            h += 'sfcop_guest_entered(%s); ' % index_name(va)
+        if va in marks:
+            h += 'sfcop_mark(0x%08Xu); ' % va
+        return h.strip()
+    return hook
+
+
 def emit(run, claims, result, bodies):
     """{file name: text}"""
     files = {}
@@ -593,6 +607,8 @@ def main(argv=None):
                     'evidence for what an annotation claims')
     ap.add_argument('--exe', help='the original exe: evidence from exact functions, SECTION/SECREL')
     ap.add_argument('--lifted', metavar='GEN', help='the exe lift\'s out/gen directory')
+    ap.add_argument('--marks', default='', metavar='VA,VA',
+                    help='functions whose entry calls the host\'s sfcop_mark(va), as the exe lift\'s --marks')
     ap.add_argument('--pcrecomp', default=os.environ.get('SFCOP_PCRECOMP_DIR', ''))
     ap.add_argument('--out', required=True)
     ap.add_argument('--check', action='store_true')
@@ -609,12 +625,8 @@ def main(argv=None):
             claimed = {c.address: i for i, c in enumerate(claims)}
             load = 'SFCOP_GUEST_OBJECTS_LOAD(); ' if result.fresh_sections() else ''
 
-            def hook(va):
-                h = load
-                if va in claimed:
-                    h += 'sfcop_guest_entered(%s); ' % index_name(va)
-                return h.strip()
-
+            marks = {int(x, 0) for x in a.marks.split(',') if x.strip()}
+            hook = entry_hook(claimed, marks, load)
             lifted = None
             if run.lifted is not None:
                 ours = {a_ for s, e in entries_by_section(result, claims).items() for a_ in e}

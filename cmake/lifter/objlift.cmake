@@ -110,6 +110,7 @@ add_custom_command(
             sh "${CMAKE_SOURCE_DIR}/tools/objlift/objlift.sh"
             --manifest "${_sfcop_manifest}" --exe "${_sfcop_exe}" --gen "${_sfcop_gen}"
             --pcrecomp "${SFCOP_PCRECOMP_BUILD_DIR}" --out "${SFCOP_OBJLIFT_DIR}"
+            --marks "${SFCOP_LIFT_MARKS}"
     DEPENDS ${_sfcop_objlift_deps}
     COMMENT "Lifting the VC6 objects of ${_sfcop_nunits} claimed unit(s) (${_sfcop_claimed} functions)"
     USES_TERMINAL

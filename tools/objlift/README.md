@@ -23,7 +23,7 @@ harness has not recorded exact has the mode `partial` and is skipped: the exe li
 ```sh
 python3 tools/objlift/objlift.py --obj [UNIT=]UNIT.obj ... --manifest decomp/op/manifest.tsv \
     --symbols decomp/ghidra/exports --out DIR [--exe StarFleetOP.exe] [--lifted LIFT/out/gen] \
-    [--pcrecomp DIR] [--check] [--no-lift]
+    [--pcrecomp DIR] [--marks VA,VA] [--check] [--no-lift]
 ```
 
 - `--obj` once per claimed unit. The object's stem names the unit (`DynamicAllocator.obj` is
@@ -118,11 +118,13 @@ section's relocation names (EH funclets). A body that pcrecomp cannot lift, that
 `UNIMPLEMENTED` instruction, or that calls an address the exe lift has no body for is refused.
 pcrecomp is used as pinned, with no change.
 
-Two statements go before `RECOMP_ENTER`, where `g_cur_func` still names the caller:
+Up to three statements go before `RECOMP_ENTER`, where `g_cur_func` still names the caller:
 
 - `sfcop_guest_entered(sfcop_objlift_index_<ADDRESS>)`, in a claimed body, counts the call and
   logs its first run. The index is a constant in `objlift_table.c`, not a literal, so a new
   claim, which renumbers the table, leaves every other unit's code file as it was;
+- `sfcop_mark(0x<ADDRESS>)`, in a body whose address is in `--marks`, logs `[mark] reached ...` as
+  the exe lift's own body does. The build passes both lifts the same list (`SFCOP_LIFT_MARKS`);
 - `SFCOP_GUEST_OBJECTS_LOAD()`, in every body when there is a data image, loads it the first time.
 
 A body ends at its section's end. The exe lift's body can run on past trailing padding into the
