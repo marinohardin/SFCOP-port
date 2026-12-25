@@ -66,7 +66,10 @@ removed.
 
 Only live sections are placed: those that hold a claimed function, and those a placed section
 references, as a linker with /OPT:REF keeps them. An associative COMDAT section lives with its
-parent. `.drectve`, `.debug$*` and removable sections are dropped, and so are COMDAT duplicates.
+parent. A function the exe holds several times (a library template's member, one copy per unit) can
+be claimed at each address: each claim is placed from its own unit's object, and a reference with no
+evidence of its own means the copy every exact function uses, else the lowest claimed address.
+`.drectve`, `.debug$*` and removable sections are dropped, and so are COMDAT duplicates.
 Duplicates are chosen by the section's selection (no duplicates, any, same size, exact match,
 largest; each refused case is refused as a linker refuses it).
 

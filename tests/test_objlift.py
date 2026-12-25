@@ -374,6 +374,67 @@ def test_duplicate_code_addresses_take_the_lowest_and_say_so(tmp_path):
                        'copies of one function; 0x00500010 is used']
 
 
+def copied_function_objects():
+    """Three units that each compile the inline ?dup@@YAXXZ. `a` only calls it, from _f; `b` and
+    `c` each claim a copy of their own, and call it from _g and _h."""
+    objs = {}
+    for name, caller in (('a', '_f'), ('b', '_g'), ('c', '_h')):
+        o = mc.Obj()
+        t = o.section('.text', b'\xe8\0\0\0\0\xc3', mc.CODE | mc.COMDAT, selection=mc.NODUPLICATES)
+        o.define(caller, t, 0, function=True)
+        o.reloc(t, 1, '?dup@@YAXXZ', mc.REL32)
+        d = o.section('.text', b'\xc3', mc.CODE | mc.COMDAT | mc.ALIGN_16, selection=mc.ANY)
+        o.define('?dup@@YAXXZ', d, 0, function=True)
+        objs[name] = o
+    return objs
+
+
+COPY_CLAIMS = [(0x00401000, 6, '_f', 'a'), (0x00402000, 6, '_g', 'b'), (0x00403000, 6, '_h', 'c'),
+               (0x00405000, 1, '?dup@@YAXXZ', 'c'), (0x00404000, 1, '?dup@@YAXXZ', 'b')]
+
+
+def copy_claims(rows=COPY_CLAIMS):
+    return [Claim(a, n, s, s, f'Test/{u}.cpp') for a, n, s, u in rows]
+
+
+def test_a_function_the_exe_holds_twice_is_placed_from_each_claim_s_own_unit(tmp_path):
+    # No reference has evidence, so each means the lowest claimed address, 0x00404000, and not
+    # a's copy, which COMDAT selection would keep and place fresh.
+    r = place(objects(tmp_path, **copied_function_objects()), copy_claims())
+    assert {(s.label, s.mode, s.va) for s in r.sections} == {
+        ('a.obj:.text#1', 'claimed', 0x00401000), ('b.obj:.text#1', 'claimed', 0x00402000),
+        ('c.obj:.text#1', 'claimed', 0x00403000), ('b.obj:.text#2', 'claimed', 0x00404000),
+        ('c.obj:.text#2', 'claimed', 0x00405000)}
+    assert dword(r, section(r, 'a.obj:.text#1'), 1) == 0x00002FFB   # 0x00404000 - 0x00401005
+    assert dword(r, section(r, 'c.obj:.text#1'), 1) == 0x00000FFB   # 0x00404000 - 0x00403005
+    assert r.notes == ['?dup@@YAXXZ is claimed at 2 addresses (0x00404000, 0x00405000), copies of '
+                       'one function; 0x00404000 is used where a unit has no evidence of its own']
+
+
+def test_a_function_the_exe_holds_twice_is_the_copy_every_exact_function_uses(tmp_path):
+    r = place(objects(tmp_path, **copied_function_objects()), copy_claims(),
+              evidence={(None, '?dup@@YAXXZ'): 0x00405000})
+    assert dword(r, section(r, 'a.obj:.text#1'), 1) == 0x00003FFB   # 0x00405000 - 0x00401005
+
+
+def test_a_reference_to_a_function_the_exe_holds_twice_follows_its_evidence(tmp_path):
+    # The exact functions of a and c call the copy at 0x00405000, b's the one at 0x00404000.
+    objs = objects(tmp_path, **copied_function_objects())
+    evidence = {(objs[0].path, '?dup@@YAXXZ'): 0x00405000, (objs[1].path, '?dup@@YAXXZ'): 0x00404000,
+                (objs[2].path, '?dup@@YAXXZ'): 0x00405000}
+    r = place(objs, copy_claims(), evidence=evidence)
+    assert dword(r, section(r, 'a.obj:.text#1'), 1) == 0x00003FFB   # 0x00405000 - 0x00401005
+    assert dword(r, section(r, 'b.obj:.text#1'), 1) == 0x00001FFB   # 0x00404000 - 0x00402005
+    assert dword(r, section(r, 'c.obj:.text#1'), 1) == 0x00001FFB   # 0x00405000 - 0x00403005
+
+
+def test_one_unit_cannot_claim_a_function_at_two_addresses(tmp_path):
+    objs = objects(tmp_path, **copied_function_objects())
+    with pytest.raises(PlacementError, match='inconsistent addresses: 0x00404000 and 0x00405000'):
+        place(objs, copy_claims([(0x00404000, 1, '?dup@@YAXXZ', 'b'),
+                                 (0x00405000, 1, '?dup@@YAXXZ', 'b')]))
+
+
 # --- COMDAT selection ------------------------------------------------------------------------------
 
 def comdat_pair(sel_a, sel_b, body_a=b'\xc3', body_b=b'\xc3'):
