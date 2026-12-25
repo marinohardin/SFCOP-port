@@ -991,6 +991,60 @@ def test_every_claimed_address_is_credited_whatever_its_mode(tmp_path):
     assert index.claimed == {optex: {0x004296c8}}
 
 
+def test_a_function_s_own_catch_funclet_is_part_of_what_is_compared(tmp_path, monkeypatch):
+    # Interface version 8: the catch block at 0x00401010 belongs to the function at 0x00401000,
+    # so the comparison runs to the block's end; the next function starts at 0x00401040.
+    if not hasattr(paths, 'FUNCLET_PARENTS'):
+        pytest.skip('the decompilation is older than interface version 8 (no FUNCLET_PARENTS)')
+    parents = tmp_path / 'parents.tsv'
+    parents.write_text('funclet\tparent\n0x00401010\t0x00401000\n')
+    monkeypatch.setattr(paths, 'FUNCLET_PARENTS', str(parents))
+    csv_path = tmp_path / 'functions.csv'
+    csv_path.write_text('address,size,name,mangled,demangled,name_source,translation_unit,'
+                        'is_library,kind\n'
+                        '00401000,16,Guarded,?Guarded@@YAXXZ,,test,,0,function\n'
+                        '00401010,8,Catch@00401010,,,test,,0,eh-funclet\n'
+                        '00401040,4,Next,?Next@@YAXXZ,,test,,0,function\n')
+    index = SymbolIndex.from_harness(str(csv_path), []).harness_index
+    assert index.extent(0x00401000) == (0x00401018, 0x00401040)
+
+
+def second_names(tmp_path, monkeypatch, slot):
+    """A list with one row, cThing::vfunction2 at 0x00401000, proved by slot 1 of the vftable at
+    0x00790000, and an exe that holds `slot` there."""
+    if not hasattr(paths, 'SECOND_NAMES'):
+        pytest.skip('the decompilation is older than interface version 9 (no SECOND_NAMES)')
+    from types import SimpleNamespace
+    from harness.lib import symtab, twoclasses
+    listed = tmp_path / 'second_names.tsv'
+    listed.write_text(
+        'address\tsymbol\tevidence\twhere\tproof\n'
+        '0x00401000\t?vfunction2@cThing@@UAEXXZ\tvftable\t0x00790000+1\t'
+        'The call at 0x00402000 goes through slot 1 of the vftable of cThing, which holds it.\n')
+    monkeypatch.setattr(paths, 'SECOND_NAMES', str(listed))
+    monkeypatch.setattr(symtab, 'load_vftables', lambda: {0x00790000: '??_7cThing@@6B@'})
+    monkeypatch.setattr(twoclasses, 'known_names', lambda: {'cThing'})
+    monkeypatch.setattr(twoclasses, 'is_real', lambda scope, known: True)
+    return SimpleNamespace(read=lambda va, n: struct.pack('<I', slot))
+
+
+def test_a_proven_second_name_is_credited(tmp_path, monkeypatch):
+    # Interface version 9: one body, several names; the harness accepts a name with a proof.
+    from types import SimpleNamespace
+    exe = second_names(tmp_path, monkeypatch, 0x00401000)
+    index = SimpleNamespace()
+    assert objlift.credit_second_names(index, exe) == 1
+    assert list(index.proven) == ['?vfunction2@cThing@@UAEXXZ']
+    assert list(index.proven['?vfunction2@cThing@@UAEXXZ']) == [0x00401000]
+
+
+def test_a_second_name_the_exe_does_not_bear_out_is_refused(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    exe = second_names(tmp_path, monkeypatch, 0x00401234)
+    with pytest.raises(PlacementError, match='slot 1 of the vftable at 0x00790000 holds 0x00401234'):
+        objlift.credit_second_names(SimpleNamespace(), exe)
+
+
 def test_the_decorated_column_names_each_claim_s_symbol(tmp_path):
     # Interface version 2: the last column is the decorated symbol the claim compiles to; an
     # empty cell, or a version 1 manifest without the column, leaves the symbol to be derived.
