@@ -1,7 +1,7 @@
 #!/bin/sh
 # The native build's object-lift step (cmake/lifter/objlift.cmake runs it; DESIGN §6.3, §7.2):
 #
-#   objlift.sh --manifest TSV --exe FILE --gen DIR --pcrecomp DIR --out DIR
+#   objlift.sh --manifest TSV --exe FILE --gen DIR --pcrecomp DIR --out DIR [--marks VA,VA]
 #
 #   1. compile   every unit the manifest claims, with VC6 in the toolchain container, exactly as the
 #                harness does (tools/objlift/compile.py) -> DIR/obj/<unit>.obj and .asm
@@ -25,7 +25,7 @@ export SFCOP_DECOMP_DIR="$DECOMP"
 die() { echo "objlift: $*" >&2; exit 1; }
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
 
-manifest= exe= gen= pcrecomp= out= lift_only=
+manifest= exe= gen= pcrecomp= out= lift_only= marks=
 while [ $# -gt 0 ]; do
     case "$1" in
         --manifest) manifest=$2; shift 2 ;;
@@ -33,12 +33,13 @@ while [ $# -gt 0 ]; do
         --gen) gen=$2; shift 2 ;;
         --pcrecomp) pcrecomp=$2; shift 2 ;;
         --out) out=$2; shift 2 ;;
+        --marks) marks=$2; shift 2 ;;
         --lift-only) lift_only=1; shift ;;
         *) die "unknown argument $1" ;;
     esac
 done
 [ -n "$manifest" ] && [ -n "$exe" ] && [ -n "$gen" ] && [ -n "$pcrecomp" ] && [ -n "$out" ] \
-    || die "usage: objlift.sh --manifest TSV --exe FILE --gen DIR --pcrecomp DIR --out DIR"
+    || die "usage: objlift.sh --manifest TSV --exe FILE --gen DIR --pcrecomp DIR --out DIR [--marks VA,VA]"
 mkdir -p "$out/obj"
 out=$(cd "$out" && pwd)
 
@@ -64,7 +65,7 @@ done < "$out/obj/units.txt"
 start=$(date +%s)
 if [ -n "${OBJLIFT_PYTHON:-}" ]; then
     "$OBJLIFT_PYTHON" "$HERE/objlift.py" "$@" --manifest "$manifest" --symbols "$DECOMP/ghidra/exports" \
-        --exe "$exe" --lifted "$gen" --pcrecomp "$pcrecomp" --out "$out" \
+        --exe "$exe" --lifted "$gen" --pcrecomp "$pcrecomp" --out "$out" --marks "$marks" \
         || die "the lift failed (above)"
 else
     command -v docker >/dev/null 2>&1 || die "docker is not installed; the lift runs pcrecomp's Python in a container"
@@ -84,7 +85,7 @@ else
         -v "$exe":/x/StarFleetOP.exe:ro -v "$gen":/g:ro -v "$pcrecomp":/p:ro \
         -v "$out":/o -w /o "$image" \
         python -I /r/tools/objlift/objlift.py "$@" --manifest "$mrel" --symbols /d/ghidra/exports \
-        --game /d/op --exe /x/StarFleetOP.exe --lifted /g --pcrecomp /p --out /o \
+        --game /d/op --exe /x/StarFleetOP.exe --lifted /g --pcrecomp /p --out /o --marks "$marks" \
         || die "the lift failed (above)"
 fi
 echo "objlift: lift done in $(( $(date +%s) - start )) s"
