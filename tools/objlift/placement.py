@@ -286,18 +286,32 @@ def _static_definitions(obj, name):
             if sym.storage == coff.SYM_CLASS_STATIC and sym.is_function and sym.name == name]
 
 
+def _claimed_copies(claims):
+    """{symbol: its claims, by address} for each symbol claimed at more than one address."""
+    by_symbol = {}
+    for c in claims:
+        by_symbol.setdefault(c.symbol, {})[c.address] = c
+    return {s: [at[a] for a in sorted(at)] for s, at in by_symbol.items() if len(at) > 1}
+
+
 def _claimed_sections(objects, claims):
     """Attach each claim to the section that defines its symbol; place that section. An external
     symbol is looked up in every object; a static one (a function VC6 generates from a global's
-    definition, `_$E1`) only in the object of the claim's own unit."""
+    definition, `_$E1`) only in the object of the claim's own unit. So is an external one claimed
+    at several addresses: the exe holds a copy per unit (a library template's member, say), and
+    each claim takes its own unit's."""
     by_symbol = {}
     for obj in objects:
         for sec in obj.sections.values():
             for sym in sec.symbols:
                 if sym.storage == coff.SYM_CLASS_EXTERNAL and not sec.dropped:
                     by_symbol.setdefault(sym.name, []).append((sec, sym))
+    copies = _claimed_copies(claims)
     for c in claims:
         hits = by_symbol.get(c.symbol) or _static_definitions(_own_object(objects, c), c.symbol)
+        if c.symbol in copies:
+            own = _own_object(objects, c)
+            hits = [(sec, sym) for sec, sym in hits if sec.obj is own]
         if len(hits) > 1 and hits[0][1].storage == coff.SYM_CLASS_STATIC:
             raise PlacementError(f'0x{c.address:08x} {c.name}: its unit\'s object defines the '
                                  f'static symbol {c.symbol} {len(hits)} times')
@@ -337,6 +351,23 @@ class Placer:
         self.base, self.size = reserved
         self.result = Placement()
         self.defs = _find_definitions(objects)
+        self._define_claimed_copies()
+
+    def _define_claimed_copies(self):
+        """What a name claimed at several addresses means to a reference its own unit gives no
+        evidence for, whichever copy COMDAT selection chose: the copy every exact function uses,
+        else the lowest, as for a name the exe has at several addresses (_exe_address)."""
+        for name, claims in _claimed_copies(self.claims).items():
+            if name not in self.defs:
+                continue                                # static: each object refers to its own
+            used = self.evidence.get((None, name))
+            pick = next((c for c in claims if c.address == used), claims[0])
+            self.defs[name] = next((sec, sym) for o in self.objects for sec in o.sections.values()
+                                   if pick in sec.claims for sym in sec.symbols if sym.name == name)
+            self.result.notes.append(f'{name} is claimed at {len(claims)} addresses ('
+                                     + ', '.join(f'0x{c.address:08x}' for c in claims)
+                                     + f'), copies of one function; 0x{pick.address:08x} is used '
+                                     'where a unit has no evidence of its own')
 
     # -- liveness -------------------------------------------------------------------------------
 
