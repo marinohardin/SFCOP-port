@@ -108,6 +108,26 @@ def credit_claims(index, manifest, table):
     return add(claimed_addresses(manifest), table) if add else 0
 
 
+def credit_second_names(index, exe):
+    """Interface version 9: let a relocation to a shared body under a second name count when the
+    decompilation's harness/second_names.tsv proves the name, as the harness's own scoring does.
+    Refuses a row whose proof does not hold in the exe. Returns how many rows it credited; 0 with
+    a decompilation older than version 9, which has no such list."""
+    from harness.lib import paths, symtab
+    listed = getattr(paths, 'SECOND_NAMES', None)
+    if listed is None:
+        return 0
+    from harness.lib import secondnames
+    try:
+        rows = secondnames.load(listed)
+        errors = secondnames.credit(index, rows, exe, symtab.load_vftables(), paths.SYMBOL_TSVS)
+    except secondnames.SecondNameError as e:
+        errors = [str(e)]
+    if errors:
+        raise PlacementError('; '.join(errors))
+    return len(rows)
+
+
 def parse_obj_args(specs):
     """--obj [UNIT=]PATH -> [(unit or None, path)]"""
     out = []
@@ -304,6 +324,7 @@ class Run:
             if hasattr(self.index.harness_index, 'add_claims'):   # interface version 3 on
                 from harness.lib import symtab
                 credit_claims(self.index.harness_index, self.args.manifest, symtab.load_table())
+            credit_second_names(self.index.harness_index, self.exe)
             evidence, notes = placement.exact_function_evidence(claims, objects, self.exe,
                                                                 self.index.harness_index)
         exe_sections = None

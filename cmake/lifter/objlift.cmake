@@ -93,6 +93,13 @@ list(APPEND _sfcop_objlift_deps "${_sfcop_manifest}" "${SFCOP_DECOMP_DIR}/harnes
     "${SFCOP_DECOMP_DIR}/ghidra/exports/functions.csv" "${CMAKE_SOURCE_DIR}/tools/objlift/objlift.sh"
     "${CMAKE_SOURCE_DIR}/cmake/lifter/Dockerfile" "${_sfcop_exe}"
     "${_sfcop_gen}/recomp_funcs.h" "${_sfcop_gen}/recomp_dispatch.c" "${SFCOP_PCRECOMP_STAMP}")
+# The scoring evidence of interface versions 8 and 9, which an older decompilation does not have.
+foreach(_f analysis/results/progress/op/eh_funclet_parents.tsv harness/second_names.tsv
+        analysis/symbols/STARFLEETOP.data.tsv)
+    if(EXISTS "${SFCOP_DECOMP_DIR}/${_f}")
+        list(APPEND _sfcop_objlift_deps "${SFCOP_DECOMP_DIR}/${_f}")
+    endif()
+endforeach()
 
 list(LENGTH _sfcop_units _sfcop_nunits)
 add_custom_command(

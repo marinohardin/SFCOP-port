@@ -215,8 +215,12 @@ class SymbolIndex:
 
     @classmethod
     def from_harness(cls, functions_csv, symbol_tsvs):
-        from harness.lib import funcs
-        index = funcs.FunctionIndex(functions_csv, symbol_tsvs)
+        from harness.lib import funcs, paths
+        # Interface version 8: the harness compares a function's own catch funclets too. Without
+        # the table it calls a function with a `catch` handler inexact.
+        parents = getattr(paths, 'FUNCLET_PARENTS', None)
+        index = funcs.FunctionIndex(functions_csv, symbol_tsvs, parents) if parents \
+            else funcs.FunctionIndex(functions_csv, symbol_tsvs)
         known = {k: set(v) for k, v in index.known.items() if k != '__except_list'}
         return cls(known, set(index.by_address), index)
 
