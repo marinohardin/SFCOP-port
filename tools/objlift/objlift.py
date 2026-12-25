@@ -327,6 +327,7 @@ class Run:
             credit_second_names(self.index.harness_index, self.exe)
             evidence, notes = placement.exact_function_evidence(claims, objects, self.exe,
                                                                 self.index.harness_index)
+            evidence.update(placement.follow_evidence(evidence, objects, self.exe))
         exe_sections = None
         if self.exe is not None:
             exe_sections = [(self.exe.image_base + va, self.exe.image_base + va + max(vs, rs))
