@@ -113,7 +113,7 @@ jobs:
       needs.plan.outputs.any == 'yes' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, sfcop-mac]
-    timeout-minutes: 150
+    timeout-minutes: 340
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -169,9 +169,11 @@ jobs:
 
       - name: Build ${{ matrix.preset }}
         if: steps.want.outputs.build == 'yes'
-        # 110 minutes: the runner is a shared machine, and under load a full lift plus a rebuild
-        # outran 45. A rerun continues the build, but each timeout costs a turn in the queue.
-        timeout-minutes: 110
+        # 300 minutes: a decompilation bump that changes a header recompiles every claimed unit
+        # with VC6, one at a time, at about 4.5 seconds each. 1,772 units outran 110 minutes, and
+        # 2,905 need about 220 before any load from the rest of the shared machine. A rerun
+        # continues the build, but each timeout costs a turn in the queue.
+        timeout-minutes: 300
         # nice 5, not 19: on Apple Silicon a niceness of 19 keeps the compiles on the efficiency
         # cores even when the machine is idle, and a full rebuild then outruns the timeout.
         # -j4 still caps the load when agents share the machine.
