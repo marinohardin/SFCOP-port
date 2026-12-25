@@ -596,6 +596,67 @@ class Placer:
         return self._output_section(address, sym)[1]
 
 
+def follow_evidence(evidence, objects, exe):
+    """Addresses the exe's own copies of referenced sections use, found from `evidence`
+    (exact_function_evidence): a section it places whose bytes, relocated fields aside, are the
+    exe's at that address has its relocations read there, and so on from what they name. An
+    exact function's exception tables are reached this way (function, handler, tables, the caught
+    type's descriptor), as are the functions a vftable lists. Returns {(object path, symbol):
+    address} for symbols the object defines and `evidence` does not place; a symbol two copies
+    put at different addresses is left out."""
+    by_path = {o.path: o for o in objects}
+    found, clash, seen = {}, set(), set()
+    work = []
+    for (path, name), addr in evidence.items():
+        obj = by_path.get(path)
+        sym = obj.coff.by_name.get(name) if obj is not None else None
+        if sym is not None:
+            work.append((obj, sym, addr))
+    while work:
+        obj, sym, addr = work.pop()
+        sec = obj.sections.get(sym.section)
+        if sec is None or sec.dropped or sec.is_writable or sec.is_bss or not sec.data:
+            continue
+        va = addr - sym.value
+        if (obj.path, sec.number, va) in seen:
+            continue
+        seen.add((obj.path, sec.number, va))
+        fields = _exe_fields(sec, va, exe)
+        for target, there in fields or ():
+            if target.section <= 0 or (target.storage == coff.SYM_CLASS_STATIC and target.naux):
+                continue                                # another object's, or a section's own name
+            key = (obj.path, target.name)
+            if key not in evidence and (None, target.name) not in evidence:
+                if found.setdefault(key, there) != there:
+                    clash.add(key)
+            work.append((obj, target, there))
+    return {k: a for k, a in found.items() if k not in clash}
+
+
+def _exe_fields(sec, va, exe):
+    """[(symbol, address)] the exe's copy of `sec` at `va` names in its relocated fields, or None
+    when its other bytes differ or a relocation is not a plain 4-byte one."""
+    try:
+        there = bytearray(exe.read(va, len(sec.data)))
+    except Exception:  # noqa: BLE001 -- outside the image, as objlift.py's read
+        return None
+    here = bytearray(sec.data)
+    if len(there) != len(here):
+        return None
+    out = []
+    for off, symidx, typ in sec.relocs:
+        if typ == REL_ABSOLUTE:
+            continue
+        if typ not in (coff.REL_DIR32, coff.REL_REL32) or off + 4 > len(here):
+            return None
+        value = struct.unpack_from('<I', there, off)[0] - struct.unpack_from('<I', here, off)[0]
+        if typ == coff.REL_REL32:
+            value += va + off + 4
+        out.append((sec.obj.symbol(symidx), value & 0xFFFFFFFF))
+        here[off:off + 4] = there[off:off + 4] = bytes(4)
+    return out if here == there else None
+
+
 def exact_function_evidence(claims, objects, exe, index):
     """Addresses the original bytes of exact claimed functions use for symbols the exe evidence
     does not name: {(object path or None, symbol): address}. Uses the harness's own relocation

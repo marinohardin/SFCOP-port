@@ -1339,3 +1339,86 @@ def test_a_claim_placed_from_another_unit_s_copy_is_declared_where_its_body_is(t
         '/* 0x00403000 claimed .text, op/Test/A.cpp */\n'
         'void sub_00403000(void) { sfcop_guest_entered(sfcop_objlift_index_00403000); }\n\n')
     assert (out / 'objlift_code_Test_B.c').read_text() == unit_file('B', '', '')
+
+
+# --- what the exe's own copies name ----------------------------------------------------------------
+
+class FakeExe:
+    """An exe that holds `spans`, {address: bytes}."""
+
+    def __init__(self, spans):
+        self.spans = spans
+
+    def read(self, va, n):
+        for at, raw in self.spans.items():
+            if at <= va and va + n <= at + len(raw):
+                return raw[va - at:va - at + n]
+        raise ValueError(f'0x{va:08x} is outside the image')
+
+
+def catching_objects(tmp_path):
+    """_f pushes its handler; the handler loads the exception table and jumps to ___frame; the
+    table names the writable descriptor of the caught type."""
+    o = mc.Obj()
+    t = o.section('.text', b'\x68\0\0\0\0\xc3', mc.CODE | mc.COMDAT, selection=mc.NODUPLICATES)
+    o.define('_f', t, 0, function=True)
+    h = o.section('.text$x', b'\xb8\0\0\0\0\xe9\0\0\0\0', mc.CODE | mc.COMDAT,
+                  selection=mc.ASSOCIATIVE, associated=t.number)
+    o.define('$handler', h, 0, static=True)
+    x = o.section('.xdata$x', b'\x20\x05\x93\x19\0\0\0\0', mc.RDATA | mc.COMDAT | mc.ALIGN_4,
+                  selection=mc.ASSOCIATIVE, associated=t.number)
+    o.define('$T1', x, 0, static=True)
+    d = o.section('.data', b'\0' * 12, mc.DATA | mc.COMDAT | mc.ALIGN_4, selection=mc.ANY)
+    o.define('??_R0E@8', d, 0)
+    o.reloc(t, 1, '$handler', mc.DIR32)
+    o.reloc(h, 1, '$T1', mc.DIR32)
+    o.reloc(h, 6, '___frame', mc.REL32)
+    o.reloc(x, 4, '??_R0E@8', mc.DIR32)
+    return objects(tmp_path, eh=o)
+
+
+# At 0x00770000 `mov eax, 0x00790000; jmp 0x00780000` (0x00780000 - 0x0077000a = 0xfff6), and at
+# 0x00790000 the table, whose second field is 0x0083ae78.
+CATCH_EXE = {0x00770000: b'\xb8\x00\x00\x79\x00\xe9\xf6\xff\x00\x00',
+             0x00790000: b'\x20\x05\x93\x19\x78\xae\x83\x00'}
+
+
+def test_a_caught_type_s_descriptor_is_found_through_the_exe_s_tables(tmp_path):
+    objs = catching_objects(tmp_path)
+    path = objs[0].path
+    evidence = {(path, '$handler'): 0x00770000}
+    found = placement.follow_evidence(evidence, objs, FakeExe(CATCH_EXE))
+    assert found == {(path, '$T1'): 0x00790000, (path, '??_R0E@8'): 0x0083ae78}
+    r = place(objs, [Claim(0x00401000, 6, '_f', 'f', 'Test/eh.cpp')], evidence={**evidence, **found})
+    assert dword(r, section(r, 'eh.obj:.text#1'), 1) == 0x00770000
+    assert r.fresh_sections() == []
+
+
+def test_a_copy_whose_bytes_differ_says_nothing(tmp_path):
+    objs = catching_objects(tmp_path)
+    exe = FakeExe({**CATCH_EXE, 0x00790000: b'\x21\x05\x93\x19\x78\xae\x83\x00'})
+    assert placement.follow_evidence({(objs[0].path, '$handler'): 0x00770000}, objs, exe) == {
+        (objs[0].path, '$T1'): 0x00790000}
+
+
+def test_what_an_exact_function_shows_is_not_replaced(tmp_path):
+    objs = catching_objects(tmp_path)
+    path = objs[0].path
+    evidence = {(path, '$handler'): 0x00770000, (None, '??_R0E@8'): 0x0083ffff}
+    assert placement.follow_evidence(evidence, objs, FakeExe(CATCH_EXE)) == {
+        (path, '$T1'): 0x00790000}
+
+
+def test_a_symbol_two_copies_place_apart_is_left_out(tmp_path):
+    # Two read-only tables name _v, and the exe's copies of them hold different addresses.
+    o = mc.Obj()
+    v = o.section('.rdata', b'\0' * 4, mc.RDATA | mc.ALIGN_4)
+    o.define('_v', v, 0)
+    for name in ('_p', '_q'):
+        s = o.section('.rdata', b'\0' * 4, mc.RDATA | mc.ALIGN_4)
+        o.define(name, s, 0)
+        o.reloc(s, 0, '_v', mc.DIR32)
+    objs = objects(tmp_path, two=o)
+    exe = FakeExe({0x00790000: b'\x00\x01\x79\x00\x00\x02\x79\x00'})
+    assert placement.follow_evidence({(objs[0].path, '_p'): 0x00790000,
+                                      (objs[0].path, '_q'): 0x00790004}, objs, exe) == {}

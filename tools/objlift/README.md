@@ -84,7 +84,11 @@ The exe's evidence for an address is the name in `functions.csv` or the SDK tabl
 it is what an exact claimed function uses: the decompilation's relocation check (`decomp/harness/lib/target.py`)
 reads the address a relocated field holds in the original bytes, and a function that matches
 byte for byte vouches for it. That is how `??_R0PAVtAllocatedClass@@@8`, a type descriptor that no
-table names, resolves to 0x0088C180. A code name with several exe addresses (copies of one
+table names, resolves to 0x0088C180. The evidence is then followed through the exe
+(`placement.follow_evidence`): when the exe's copy of a referenced read-only or code section is
+byte-identical apart from its relocated fields, those fields give the addresses of what it names, and
+so on. An exact function's exception tables, and the type descriptors they name, are found this way.
+A code name with several exe addresses (copies of one
 function) takes the lowest and says so in the report. A data name with several is refused.
 
 A writable section with no exe address is refused: placed fresh, the lifted exe would keep its own
